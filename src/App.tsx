@@ -34,6 +34,7 @@ import {
   createId,
   formatMonthLabel,
   getCurrentMonthKey,
+  getMonthKeyFromDate,
   shiftMonthKey,
 } from './utils/format';
 
@@ -178,14 +179,24 @@ export default function App() {
     payload: Omit<Transaction, 'id' | 'createdAt'>,
     editingId?: string
   ) => {
-    if (editingId) {
-      await updateTransaction(editingId, payload);
-      notify('Đã cập nhật giao dịch thành công.');
-    } else {
-      await addTransaction(payload);
-      notify(payload.type === 'income' ? 'Đã ghi nhận khoản thu mới.' : 'Đã ghi nhận khoản chi mới.');
+    try {
+      if (editingId) {
+        await updateTransaction(editingId, payload);
+        notify('Đã cập nhật giao dịch thành công.');
+      } else {
+        await addTransaction(payload);
+        const txMonth = getMonthKeyFromDate(payload.date);
+        if (txMonth && txMonth !== activeMonthKey) {
+          setActiveMonthKey(txMonth);
+        }
+        notify(
+          payload.type === 'income' ? 'Đã ghi nhận khoản thu mới.' : 'Đã ghi nhận khoản chi mới.'
+        );
+      }
+      setTxModalOpen(false);
+    } catch {
+      notify('Không thể lưu giao dịch vào bộ nhớ thiết bị. Vui lòng thử lại.', 'error');
     }
-    setTxModalOpen(false);
   };
 
   const handleRequestDeleteTransaction = (tx: Transaction) => {
@@ -411,9 +422,7 @@ export default function App() {
                 </div>
 
                 <div className="text-xs text-slate-500">
-                  <span className="font-mono font-medium text-slate-700">VNĐ</span>
-                  <span className="mx-1.5 text-slate-300" aria-hidden="true">·</span>
-                  <span>IndexedDB</span>
+                  Đơn vị: <span className="font-mono font-medium text-slate-700">VNĐ</span>
                 </div>
               </div>
             </div>

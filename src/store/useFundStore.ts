@@ -87,19 +87,30 @@ const EMPTY_FUND_DATA: FundData = {
 
 export function useFundStore() {
   const [isReady, setIsReady] = useState(false);
+  const [revision, setRevision] = useState(0);
+
+  const triggerRefresh = useCallback(() => {
+    setRevision((r) => r + 1);
+  }, []);
 
   useEffect(() => {
     let active = true;
-    ensureDatabaseInitialized().then(() => {
-      if (active) setIsReady(true);
-    });
+    ensureDatabaseInitialized()
+      .catch(() => {
+        // Proceed with defaults if initialization hits a transient error
+      })
+      .finally(() => {
+        if (active) {
+          setIsReady(true);
+          setRevision((r) => r + 1);
+        }
+      });
     return () => {
       active = false;
     };
   }, []);
 
   const liveData = useLiveQuery(async (): Promise<FundData> => {
-    await ensureDatabaseInitialized();
     const [settingsRow, categories, transactions, staff, contributions, budgets] =
       await Promise.all([
         fundDb.settings.get('main'),
@@ -129,35 +140,43 @@ export function useFundStore() {
       contributions,
       budgets,
     };
-  }, []);
+  }, [isReady, revision]);
 
   const data = liveData ?? EMPTY_FUND_DATA;
 
-  const updateSettings = useCallback(async (patch: Partial<DepartmentSettings>) => {
-    await fundDb.transaction('rw', fundDb.settings, async () => {
-      const current = (await fundDb.settings.get('main')) ?? {
-        id: 'main',
-        ...DEFAULT_SETTINGS,
-      };
-      await fundDb.settings.put({ ...current, ...patch, id: 'main' });
-    });
-  }, []);
+  const updateSettings = useCallback(
+    async (patch: Partial<DepartmentSettings>) => {
+      await ensureDatabaseInitialized();
+      await fundDb.transaction('rw', fundDb.settings, async () => {
+        const current = (await fundDb.settings.get('main')) ?? {
+          id: 'main',
+          ...DEFAULT_SETTINGS,
+        };
+        await fundDb.settings.put({ ...current, ...patch, id: 'main' });
+      });
+      triggerRefresh();
+    },
+    [triggerRefresh]
+  );
 
   const addTransaction = useCallback(
     async (input: Omit<Transaction, 'id' | 'createdAt'>): Promise<Transaction> => {
+      await ensureDatabaseInitialized();
       const created: Transaction = {
         ...input,
         id: createId('tx'),
         createdAt: new Date().toISOString(),
       };
       await fundDb.transactions.add(created);
+      triggerRefresh();
       return created;
     },
-    []
+    [triggerRefresh]
   );
 
   const updateTransaction = useCallback(
     async (id: string, patch: Partial<Omit<Transaction, 'id' | 'createdAt'>>) => {
+      await ensureDatabaseInitialized();
       await fundDb.transaction('rw', [fundDb.transactions, fundDb.contributions], async () => {
         await fundDb.transactions.update(id, patch);
         const linked = await fundDb.contributions.where('transactionId').equals(id).first();
@@ -169,37 +188,58 @@ export function useFundStore() {
           });
         }
       });
+      triggerRefresh();
     },
-    []
+    [triggerRefresh]
   );
 
-  const deleteTransaction = useCallback(async (id: string) => {
-    await fundDb.transaction('rw', [fundDb.transactions, fundDb.contributions], async () => {
-      await fundDb.transactions.delete(id);
-      await fundDb.contributions.where('transactionId').equals(id).delete();
-    });
-  }, []);
+  const deleteTransaction = useCallback(
+    async (id: string) => {
+      await ensureDatabaseInitialized();
+      await fundDb.transaction('rw', [fundDb.transactions, fundDb.contributions], async () => {
+        await fundDb.transactions.delete(id);
+        await fundDb.contributions.where('transactionId').equals(id).delete();
+      });
+      triggerRefresh();
+    },
+    [triggerRefresh]
+  );
 
   // Staff CRUD
-  const addStaff = useCallback(async (input: Omit<StaffMember, 'id'>) => {
-    const created: StaffMember = {
-      ...input,
-      id: createId('staff'),
-    };
-    await fundDb.staff.add(created);
-    return created;
-  }, []);
+  const addStaff = useCallback(
+    async (input: Omit<StaffMember, 'id'>) => {
+      await ensureDatabaseInitialized();
+      const created: StaffMember = {
+        ...input,
+        id: createId('staff'),
+      };
+      await fundDb.staff.add(created);
+      triggerRefresh();
+      return created;
+    },
+    [triggerRefresh]
+  );
 
-  const updateStaff = useCallback(async (id: string, patch: Partial<Omit<StaffMember, 'id'>>) => {
-    await fundDb.staff.update(id, patch);
-  }, []);
+  const updateStaff = useCallback(
+    async (id: string, patch: Partial<Omit<StaffMember, 'id'>>) => {
+      await ensureDatabaseInitialized();
+      await fundDb.staff.update(id, patch);
+      triggerRefresh();
+    },
+    [triggerRefresh]
+  );
 
-  const deleteStaff = useCallback(async (id: string) => {
-    await fundDb.transaction('rw', [fundDb.staff, fundDb.contributions], async () => {
-      await fundDb.staff.delete(id);
-      await fundDb.contributions.where('staffId').equals(id).delete();
-    });
-  }, []);
+  const deleteStaff = useCallback(
+    async (id: string) => {
+      await ensureDatabaseInitialized();
+      await fundDb.transaction('rw', [fundDb.staff, fundDb.contributions], async () => {
+        await fundDb.staff.delete(id);
+        await fundDb.contributions.where('staffId').equals(id).delete();
+      });
+      triggerRefresh();
+    },
+    [triggerRefresh]
+  );
 
   // 1-Click Toggle Staff Contribution with Atomic Auto-Sync to Income Ledger
   const markStaffPaid = useCallback(
@@ -208,6 +248,7 @@ export function useFundStore() {
       monthKey: string,
       options?: { amount?: number; paymentMethod?: PaymentMethod; paidDate?: string }
     ) => {
+      await ensureDatabaseInitialized();
       await fundDb.transaction(
         'rw',
         [fundDb.staff, fundDb.settings, fundDb.contributions, fundDb.transactions],
@@ -261,24 +302,31 @@ export function useFundStore() {
           });
         }
       );
+      triggerRefresh();
     },
-    []
+    [triggerRefresh]
   );
 
-  const unmarkStaffPaid = useCallback(async (staffId: string, monthKey: string) => {
-    await fundDb.transaction('rw', [fundDb.contributions, fundDb.transactions], async () => {
-      const target = await fundDb.contributions
-        .where('[staffId+monthKey]')
-        .equals([staffId, monthKey])
-        .first();
-      if (!target) return;
-      await fundDb.contributions.delete(target.id);
-      await fundDb.transactions.delete(target.transactionId);
-    });
-  }, []);
+  const unmarkStaffPaid = useCallback(
+    async (staffId: string, monthKey: string) => {
+      await ensureDatabaseInitialized();
+      await fundDb.transaction('rw', [fundDb.contributions, fundDb.transactions], async () => {
+        const target = await fundDb.contributions
+          .where('[staffId+monthKey]')
+          .equals([staffId, monthKey])
+          .first();
+        if (!target) return;
+        await fundDb.contributions.delete(target.id);
+        await fundDb.transactions.delete(target.transactionId);
+      });
+      triggerRefresh();
+    },
+    [triggerRefresh]
+  );
 
   const markAllStaffPaidForMonth = useCallback(
     async (monthKey: string, paymentMethod: PaymentMethod = 'transfer') => {
+      await ensureDatabaseInitialized();
       await fundDb.transaction(
         'rw',
         [fundDb.staff, fundDb.settings, fundDb.contributions, fundDb.transactions],
@@ -323,13 +371,15 @@ export function useFundStore() {
           }
         }
       );
+      triggerRefresh();
     },
-    []
+    [triggerRefresh]
   );
 
   // Budget CRUD
   const upsertBudget = useCallback(
     async (categoryId: string, monthKey: string, amount: number, warningPercent = 80) => {
+      await ensureDatabaseInitialized();
       await fundDb.transaction('rw', fundDb.budgets, async () => {
         await fundDb.budgets
           .where('[categoryId+monthKey]')
@@ -345,20 +395,27 @@ export function useFundStore() {
           });
         }
       });
+      triggerRefresh();
     },
-    []
+    [triggerRefresh]
   );
 
-  const removeBudget = useCallback(async (categoryId: string, monthKey: string) => {
-    await fundDb.budgets
-      .where('[categoryId+monthKey]')
-      .equals([categoryId, monthKey])
-      .delete();
-  }, []);
+  const removeBudget = useCallback(
+    async (categoryId: string, monthKey: string) => {
+      await ensureDatabaseInitialized();
+      await fundDb.budgets
+        .where('[categoryId+monthKey]')
+        .equals([categoryId, monthKey])
+        .delete();
+      triggerRefresh();
+    },
+    [triggerRefresh]
+  );
 
   // Category CRUD
   const addCategory = useCallback(
     async (name: string, type: TransactionType, description?: string) => {
+      await ensureDatabaseInitialized();
       const created: Category = {
         id: createId(type === 'income' ? 'inc' : 'exp'),
         name: name.trim(),
@@ -366,23 +423,27 @@ export function useFundStore() {
         description: description?.trim(),
       };
       await fundDb.categories.add(created);
+      triggerRefresh();
       return created;
     },
-    []
+    [triggerRefresh]
   );
 
   const updateCategory = useCallback(
     async (id: string, patch: { name?: string; description?: string }) => {
+      await ensureDatabaseInitialized();
       await fundDb.categories.update(id, {
         ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
         ...(patch.description !== undefined ? { description: patch.description.trim() } : {}),
       });
+      triggerRefresh();
     },
-    []
+    [triggerRefresh]
   );
 
   const deleteCategory = useCallback(
     async (id: string): Promise<{ ok: boolean; reason?: string }> => {
+      await ensureDatabaseInitialized();
       const target = await fundDb.categories.get(id);
       if (!target) {
         return { ok: false, reason: 'Không tìm thấy danh mục.' };
@@ -401,14 +462,16 @@ export function useFundStore() {
         await fundDb.categories.delete(id);
         await fundDb.budgets.where('categoryId').equals(id).delete();
       });
+      triggerRefresh();
       return { ok: true };
     },
-    []
+    [triggerRefresh]
   );
 
   // Replace entire IndexedDB state from validated FundData (used by ZIP / Encrypted ZIP / JSON restore)
   const restoreFundData = useCallback(
     async (restored: FundData): Promise<{ ok: boolean; message: string }> => {
+      await ensureDatabaseInitialized();
       const hasStaffDuesCat = restored.categories.some(
         (c) => c.id === SYSTEM_STAFF_DUES_CATEGORY_ID
       );
@@ -460,15 +523,17 @@ export function useFundStore() {
         }
       );
 
+      triggerRefresh();
       return {
         ok: true,
-        message: `Đã khôi phục thành công ${restored.transactions.length} giao dịch và ${restored.staff.length} nhân sự vào IndexedDB.`,
+        message: `Đã khôi phục thành công ${restored.transactions.length} giao dịch và ${restored.staff.length} nhân sự.`,
       };
     },
-    []
+    [triggerRefresh]
   );
 
   const resetAllData = useCallback(async () => {
+    await ensureDatabaseInitialized();
     await fundDb.transaction(
       'rw',
       [
@@ -492,7 +557,8 @@ export function useFundStore() {
         await fundDb.categories.bulkPut(DEFAULT_CATEGORIES.map((c) => ({ ...c })));
       }
     );
-  }, []);
+    triggerRefresh();
+  }, [triggerRefresh]);
 
   return {
     data,
