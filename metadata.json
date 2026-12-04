@@ -1,0 +1,8 @@
+{
+  "name": "Quỹ Khoa Khám Bệnh",
+  "description": "Ứng dụng quản lý quỹ nội bộ Khoa Khám Bệnh: theo dõi thu chi theo danh mục khoa học, đóng quỹ nhân sự định kỳ, định mức ngân sách cảnh báo vượt chi và xuất báo cáo Excel/PDF.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
